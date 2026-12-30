@@ -53,16 +53,21 @@ jobs:
           candidate='build/CorridorKey Mac.app/Contents/Resources/ckmac.py'
           stable='ci-app/CorridorKey Mac.app/Contents/Resources/ckmac.py'
           args=(--backend cpu --experimental --window 4 --screen green --format video --fps 29.97002997002997 --outputs alpha checker cutout)
-          vm_stat
-          "$py" "$candidate" --runtime "$PWD/.runtime" run ci-fixture/input --output-dir ci-fast "${args[@]}" --fast-path --dry-run > admission.json
-          cat admission.json
+          # Let the isolated VM's installer working set settle naturally. Never lower the gate.
+          for attempt in {1..12}; do
+            vm_stat
+            "$py" "$candidate" --runtime "$PWD/.runtime" run ci-fixture/input --output-dir ci-fast "${args[@]}" --fast-path --dry-run > admission.json
+            cat admission.json
+            if "$py" -c 'import json,sys; r=json.loads(open("admission.json").readline()); sys.exit(not (r["workers"] >= 1 and r["admission_error"] is None))'; then break; fi
+            if [ "$attempt" -lt 12 ]; then sleep 30; fi
+          done
           "$py" - <<'PY'
           import json
           r=json.loads(open('admission.json').readline())
           assert r['workers']>=1 and r['admission_error'] is None, 'Candidate memory gate refuses run; no backend launched'
           PY
-          time "$py" "$stable" --runtime "$PWD/.runtime" run ci-fixture/input --output-dir ci-base "${args[@]}"
-          time "$py" "$candidate" --runtime "$PWD/.runtime" run ci-fixture/input --output-dir ci-fast "${args[@]}" --fast-path
+          /usr/bin/time -l "$py" "$stable" --runtime "$PWD/.runtime" run ci-fixture/input --output-dir ci-base "${args[@]}"
+          /usr/bin/time -l "$py" "$candidate" --runtime "$PWD/.runtime" run ci-fixture/input --output-dir ci-fast "${args[@]}" --fast-path
           for mode in base fast; do
             movie="$(find "ci-$mode" -name '*_cutout.mov' -type f)"
             test "$(ffprobe -v error -select_streams v:0 -show_entries stream=pix_fmt -of csv=p=0 "$movie")" = yuva444p12le
@@ -73,9 +78,11 @@ jobs:
           from pathlib import Path
           def checked(command): return subprocess.check_output(command)
           def inspect(mode, kind):
-              p=next(Path('ci-'+mode).rglob('*_'+kind+('.mov' if kind=='cutout' else '.mp4')))
+              matches=[p for p in Path('ci-'+mode).rglob('*.mov' if kind=='cutout' else '*.mp4') if kind in p.stem.lower()]
+              assert len(matches)==1, (mode,kind,matches)
+              p=matches[0]
               pix='rgba64le' if kind=='cutout' else 'rgb48le'
-              payload=checked(['ffmpeg','-v','error','-i',str(p),'-map','0:v:0','-pix_fmt',pix,'-f','rawvideo','-'])
+              payload=checked(['ffmpeg','-v','error','-i',str(p),'-map','0:v:0','-fps_mode','passthrough','-pix_fmt',pix,'-f','rawvideo','-'])
               times=json.loads(checked(['ffprobe','-v','error','-select_streams','v:0','-show_frames','-show_entries','frame=best_effort_timestamp_time,duration_time,pkt_duration_time','-of','json',str(p)]))['frames']
               assert len(times)==4 and len(payload)==4*320*240*(8 if kind=='cutout' else 6)
               return {'sha256':hashlib.sha256(payload).hexdigest(),'frames':times}
