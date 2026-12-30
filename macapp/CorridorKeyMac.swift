@@ -224,7 +224,7 @@ struct ContentView: View {
                     }
                     Text(keyer.runtime.path).font(.caption).lineLimit(2)
                     if !keyer.hasRuntime {
-                        Text("First use downloads the public model/runtime and FFmpeg into this folder (several GB). No paid software or global installation.").font(.caption).foregroundColor(.secondary)
+                        Text("First use downloads the public model/runtime and FFmpeg into this folder (at least 15 GiB of free disk for fresh setup). No paid software or global installation.").font(.caption).foregroundColor(.secondary)
                     }
                     Button(keyer.hasRuntime ? "Install or repair runtime" : "Install free runtime",action:keyer.installRuntime).disabled(keyer.running)
                 }.frame(minWidth:290,idealWidth:300,maxWidth:340)

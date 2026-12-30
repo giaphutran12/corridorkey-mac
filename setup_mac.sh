@@ -5,6 +5,11 @@ ROOT="${1:?Usage: setup_mac.sh /path/to/runtime}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$ROOT"
 ROOT="$(cd "$ROOT" && pwd)"
+OS_VERSION="$(/usr/bin/sw_vers -productVersion)"
+OS_MAJOR="${OS_VERSION%%.*}"
+if [ "$OS_MAJOR" -lt 14 ]; then
+  echo "The pinned runtime requires macOS 14 or newer; the app shell alone supports macOS 12." >&2; exit 1
+fi
 ARCH="$(uname -m)"
 case "$ARCH" in
   arm64) SUB="osx-arm64"; SHA="9288bb5412a65b1f71ee0651292750fe53c91bd49561707a5d4d164d6afdeb6f"; BACKEND=all;;

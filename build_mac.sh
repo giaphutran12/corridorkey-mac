@@ -16,7 +16,7 @@ done
 lipo -create "$stage/arm64" "$stage/x86_64" -output "$stage/app/Contents/MacOS/CorridorKeyMac"
 cp ckmac.py setup_mac.sh setup_runtime.py patch_backend.py LICENSE "$stage/app/Contents/Resources/"
 mkdir -p "$stage/app/Contents/Resources/docs"
-cp docs/requirements-m5.lock docs/SOURCES.md "$stage/app/Contents/Resources/docs/"
+cp docs/requirements-m5.lock docs/requirements-mlx.lock docs/SOURCES.md "$stage/app/Contents/Resources/docs/"
 cat > "$stage/app/Contents/Info.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -26,8 +26,8 @@ cat > "$stage/app/Contents/Info.plist" <<'EOF'
 <key>CFBundleIdentifier</key><string>local.corridorkey.mac.workflow</string>
 <key>CFBundleExecutable</key><string>CorridorKeyMac</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.1.1</string>
-<key>CFBundleVersion</key><string>2</string>
+<key>CFBundleShortVersionString</key><string>0.1.2</string>
+<key>CFBundleVersion</key><string>3</string>
 <key>LSMinimumSystemVersion</key><string>12.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSHumanReadableCopyright</key><string>Independent local workflow; CorridorKey model by Corridor Digital, Zachary Harris and Niko Pueringer.</string>

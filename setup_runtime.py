@@ -25,14 +25,31 @@ HASHES={
 def run(args,env=None,cwd=None): subprocess.run([str(x) for x in args],check=True,env=env,cwd=cwd)
 
 def clone(repo,revision,path):
-    if not path.exists():
-        path.mkdir()
+    path.mkdir(exist_ok=True)
+    if not (path/".git").is_dir():
+        if any(path.iterdir()):
+            raise RuntimeError(f"Refusing to change nonempty non-repository {path}")
         run(["git","-C",path,"init"])
+    def git(*args):
+        return subprocess.run(["git","-C",str(path),*args],capture_output=True,text=True)
+    head=git("rev-parse","--verify","HEAD")
+    if head.returncode==0:
+        actual=head.stdout.strip()
+        if actual!=revision:raise RuntimeError(f"Refusing to change existing checkout {path}: {actual} != {revision}")
+        return
+    # First-run interruption may leave an empty or unborn checkout. Only resume
+    # the known publisher's empty repository; never overwrite a worktree.
+    if any(item.name!=".git" for item in path.iterdir()):
+        raise RuntimeError(f"Refusing to change nonempty interrupted checkout {path}")
+    remote=git("remote","get-url","origin")
+    if remote.returncode!=0:
         run(["git","-C",path,"remote","add","origin",repo])
-        run(["git","-C",path,"fetch","--depth=1","origin",revision])
-        run(["git","-C",path,"checkout","--detach","FETCH_HEAD"])
+    elif remote.stdout.strip()!=repo:
+        raise RuntimeError(f"Refusing to change checkout with unexpected origin {path}")
+    run(["git","-C",path,"fetch","--depth=1","origin",revision])
+    run(["git","-C",path,"checkout","--detach","FETCH_HEAD"])
     actual=subprocess.check_output(["git","-C",str(path),"rev-parse","HEAD"],text=True).strip()
-    if actual!=revision:raise RuntimeError(f"Refusing to change existing checkout {path}: {actual} != {revision}")
+    if actual!=revision:raise RuntimeError(f"Unexpected checkout {path}: {actual} != {revision}")
 
 def digest(path):
     with path.open("rb") as f:return hashlib.file_digest(f,"sha256").hexdigest()
@@ -95,6 +112,14 @@ def download_mlx(root,py,precision,size,env):
                 if checks.get(path)!=digest(f):raise RuntimeError(f"profile checksum mismatch: {path}")
     print("Verified profile assets",precision,size)
 
+def compatible_backend(arch, major, requested):
+    if arch=="x86_64" and requested=="mlx":raise ValueError("MLX requires Apple Silicon")
+    if major<14:raise ValueError("The pinned runtime requires macOS 14 or newer; the app shell alone supports macOS 12.")
+    if arch=="arm64" and major<26:
+        if requested=="mlx":raise ValueError("The pinned MLX wheel requires macOS 26 or newer; use MPS on this system.")
+        return "mps"
+    return requested
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--runtime",type=Path,default=HERE/".runtime")
@@ -106,7 +131,11 @@ def main():
     arch=platform.machine()
     if arch not in MAMBA:p.error("Unsupported architecture")
     intel=arch=="x86_64"
-    if intel and a.backend=="mlx":p.error("MLX requires Apple Silicon")
+    try:
+        requested=a.backend
+        a.backend=compatible_backend(arch,int(platform.mac_ver()[0].split(".")[0]),requested)
+    except ValueError as exc: p.error(str(exc))
+    if a.backend!=requested:print("This macOS cannot install the pinned MLX wheel; setting up MPS instead.")
     root=a.runtime.expanduser().resolve(); root.mkdir(parents=True,exist_ok=True)
     env=os.environ.copy();env.update(UV_CACHE_DIR=str(root/"uv-cache"),HF_HOME=str(root/"hf-cache"),
           HF_HUB_DISABLE_IMPLICIT_TOKEN="1",HF_HUB_DISABLE_XET="1",MAMBA_ROOT_PREFIX=str(root/"mamba-root"))
@@ -118,6 +147,7 @@ def main():
     else:
         install(py,installer,["-r",str(HERE/"docs/requirements-m5.lock")],env)
     if not intel and a.backend in ("all","mlx"):
+        install(py,installer,["-r",str(HERE/"docs/requirements-mlx.lock")],env)
         clone("https://github.com/peterteravskis/corridorkey-v2-mlx.git",MLX_PIN,root/"mlx")
         download_mlx(root,py,a.precision,a.profile,env)
     if a.backend in ("all","mps") or intel:

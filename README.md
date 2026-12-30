@@ -2,7 +2,7 @@
 
 Free, independent Mac desktop keying and AI-agent CLI for the public **CorridorKey 2.0** model. Native SwiftUI universal app; local MLX, PyTorch Metal (MPS), and experimental CPU backends.
 
-**Download the beta app** from [GitHub Releases](https://github.com/giaphutran12/corridorkey-mac/releases). Unzip it, open the app and click **Install free runtime**. It fetches pinned public runtime/model assets into Application Support or a directory you choose; allow several GB of disk and an internet connection at setup. No account, paid inference, or system-wide installation is required. Runtime processing is local/offline. Add a clip or sequence, choose Green/Blue and output folder, then Start keying. Outputs are a matte, checker preview, and transparent ProRes 4444 MOV (or matching-profile 16-bit PNG / MPS EXR). Original media is untouched; output has no audio.
+**Download the beta app** from [GitHub Releases](https://github.com/giaphutran12/corridorkey-mac/releases). Unzip it, open the app and click **Install free runtime**. It fetches pinned public runtime/model assets into Application Support or a directory you choose; allow at least 15 GiB of free disk and an internet connection at setup. No account, paid inference, or system-wide installation is required. Runtime processing is local/offline. Add a clip or sequence, choose Green/Blue and output folder, then Start keying. Outputs are a matte, checker preview, and transparent ProRes 4444 MOV (or matching-profile 16-bit PNG / MPS EXR). Original media is untouched; output has no audio.
 
 The beta app is **ad-hoc signed, not Apple-notarized**. Mac security policies may prevent launching a download; build the reviewed source locally with Xcode if you cannot run the beta. Do not disable macOS security. Physical Intel support and older macOS versions are still being validated. Extracted beta ZIP installation and real inference from its fresh runtime were verified on the M5.
 
@@ -29,7 +29,7 @@ Add more paths to one job, --screen blue, --despill 0.8, --jobs 0 (automatic), -
 python3 -m unittest discover -s tests -v
 ./build_mac.sh
 ```
-Xcode is needed to build; the app is an arm64/x86_64 universal shell targeting macOS 12+, supported model backends may require newer OS. The script won't overwrite a previous build. See [Validation](docs/VALIDATION.md) and [Plan](docs/PLAN.md). The app does not require a system-wide Python install when first-run bootstrap succeeds.
+Xcode is needed to build; the app is an arm64/x86_64 universal shell targeting macOS 12+, the pinned runtime requires macOS 14+ and MLX requires macOS 26+. Apple Silicon on macOS 14–25 attempts MPS-only setup (not yet verified on a device running those versions). The script won't overwrite a previous build. See [Validation](docs/VALIDATION.md) and [Plan](docs/PLAN.md). The app does not require a system-wide Python install when first-run bootstrap succeeds.
 
 ## License and credits
 
