@@ -13,18 +13,26 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
       - name: Check native x86_64 environment
         run: |
           test "$(uname -m)" = x86_64
           sw_vers
           sysctl -n machdep.cpu.brand_string
           df -h .
-          command -v ffmpeg || brew install ffmpeg
-      - name: Assemble separately licensed CPU runtime
-        run: python setup_runtime.py --backend mps
+      - name: Download and verify the actual public app
+        run: |
+          mkdir -p ci-app
+          curl --fail --location --retry 3 --output ci-app/release.zip 'https://github.com/giaphutran12/corridorkey-mac/releases/download/v0.1.2-beta/CorridorKey-Mac-v0.1.2-beta-universal.zip'
+          echo '9a2983dbf70ae55c2b1190422c7b9f5932067f390acb0a0322db202e42b4b3be  ci-app/release.zip' | shasum -a 256 -c
+          ditto -x -k ci-app/release.zip ci-app
+          codesign --verify --strict 'ci-app/CorridorKey Mac.app'
+          lipo -archs 'ci-app/CorridorKey Mac.app/Contents/MacOS/CorridorKeyMac'
+      - name: Install runtime using the downloaded app bootstrap
+        run: |
+          /bin/bash 'ci-app/CorridorKey Mac.app/Contents/Resources/setup_mac.sh' "$PWD/.runtime"
+          echo "$PWD/.runtime/.bootstrap/bin" >> "$GITHUB_PATH"
+          .runtime/.venv/bin/python -c 'import platform,torch; print(platform.machine(),torch.__version__); assert platform.machine()=="x86_64"'
+          .runtime/.bootstrap/bin/ffmpeg -version | head -1
       - name: Generate a deterministic one-frame 320x240 fixture
         run: |
           .runtime/.venv/bin/python fixtures/generate.py
@@ -35,15 +43,15 @@ jobs:
               a=cv2.imread("fixtures/green/"+name+"/000000.png",cv2.IMREAD_UNCHANGED)
               cv2.imwrite("ci-fixture/"+name+"/000000.png",cv2.resize(a,(320,240),interpolation=cv2.INTER_AREA))
           PY
-      - name: Verify actual CPU inference and decoded ProRes alpha
+      - name: Verify bundled runner actual CPU inference and decoded ProRes alpha
         run: |
-          .runtime/.venv/bin/python -c 'import platform,torch; print(platform.machine(),torch.__version__); assert platform.machine()=="x86_64"'
-          .runtime/.venv/bin/python ckmac.py run ci-fixture/input --output-dir ci-proof --backend cpu --experimental --window 1 --screen green --format video --outputs alpha checker cutout
+          .runtime/.venv/bin/python 'ci-app/CorridorKey Mac.app/Contents/Resources/ckmac.py' --runtime "$PWD/.runtime" run ci-fixture/input --output-dir ci-proof --backend cpu --experimental --window 1 --screen green --format video --outputs alpha checker cutout
           movie="$(find ci-proof -name '*_cutout.mov' -type f)"
+          test "$(ffprobe -v error -select_streams v:0 -show_entries stream=pix_fmt -of csv=p=0 "$movie")" = yuva444p12le
           .runtime/.venv/bin/python validate_alpha.py "$movie" ci-fixture/alpha --json ci-proof/metrics.json
           .runtime/.venv/bin/python - <<'PY'
           import json
           r=json.load(open("ci-proof/metrics.json"))
           assert r["frames"]==1 and r["mean_alpha_error"]<.03 and r["binary_iou"]>.95,r
-          print("Native Intel VM quality smoke passed")
+          print("Native Intel VM downloaded-app quality smoke passed")
           PY
