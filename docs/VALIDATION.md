@@ -1,5 +1,7 @@
 # Verified and pending
 
+The [local optimization experiment](OPTIMIZATION.md) records paired M5 component measurements, memory admission thresholds and outstanding whole-job checks. The downloaded beta and its validation below are unchanged.
+
 Tested December 30, 2026 on an actual Apple M5 MacBook Pro (10 CPU cores, 16 GiB, macOS 27.2.1) using locally fetched pinned graphs/weights, not a mock or a traditional chroma key. No original model weights are redistributed.
 
 | Backend | Fixture | Observed outcome |

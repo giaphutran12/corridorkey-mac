@@ -23,6 +23,8 @@ From a source checkout with runtime installed (or choose your actual runtime fol
 ```
 Add more paths to one job, --screen blue, --despill 0.8, --jobs 0 (automatic), --format video/png/exr. --dry-run shows backend/profile and worker count first. Use --backend cpu --experimental on Intel. Full output record is job.json plus run.log. No silent resize or fallback to CPU. --precision fp16/fp32/q8 requires an installed matching MLX graph; for an additional profile use setup_runtime.py --backend mlx --precision fp16 --profile 1024x1536. The default runtime has 720p MLX profiles; general dimensions go through MPS. Each job owns a separate output/scratch directory. Worker count reserves system memory: the tested 16 GiB M5 runs one GPU job at a time unless measured safe headroom exists.
 
+In this source branch, `--dry-run` reports zero workers and the required memory when the queue cannot safely start. The CLI also accepts `--fast-path` for the [opt-in performance experiment](docs/OPTIMIZATION.md). It keeps the selected precision and temporal window. Whole-job validation is pending. The downloadable v0.1.2 beta does not include this flag.
+
 ## Build / tests
 
 ```sh
