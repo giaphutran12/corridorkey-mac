@@ -14,7 +14,7 @@ for arch in arm64 x86_64; do
     -target "$arch-apple-macosx12.0" macapp/CorridorKeyMac.swift -o "$stage/$arch"
 done
 lipo -create "$stage/arm64" "$stage/x86_64" -output "$stage/app/Contents/MacOS/CorridorKeyMac"
-cp ckmac.py setup_mac.sh setup_runtime.py patch_backend.py LICENSE "$stage/app/Contents/Resources/"
+cp ckmac.py fast_path.py setup_mac.sh setup_runtime.py patch_backend.py LICENSE "$stage/app/Contents/Resources/"
 mkdir -p "$stage/app/Contents/Resources/docs"
 cp docs/requirements-m5.lock docs/requirements-mlx.lock docs/SOURCES.md "$stage/app/Contents/Resources/docs/"
 cat > "$stage/app/Contents/Info.plist" <<'EOF'

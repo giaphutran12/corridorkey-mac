@@ -5,6 +5,7 @@ import argparse, concurrent.futures, dataclasses, json, math, os, pathlib, platf
 import shutil, signal, subprocess, sys, threading, time, uuid, re
 from fractions import Fraction
 from pathlib import Path
+from contextlib import contextmanager
 
 GIB = 1024**3
 SOURCE_ROOT = Path(__file__).resolve().parent
@@ -37,15 +38,36 @@ class Media:
     def profile(self):
         return math.ceil(self.height / 128)*128, math.ceil(self.width / 128)*128
 
-def ffprobe(path: Path, count=False) -> dict:
+@contextmanager
+def active_process(cmd, **kwargs):
+    """Keep both the backend and verification decoders cancellable."""
+    if CANCELLED.is_set():
+        raise RuntimeError("Cancelled")
+    with subprocess.Popen(cmd, start_new_session=True, **kwargs) as proc:
+        with _LOCK:
+            _ACTIVE.add(proc)
+        try:
+            if CANCELLED.is_set():
+                cancel()
+            yield proc
+        finally:
+            with _LOCK:
+                _ACTIVE.discard(proc)
+
+
+def ffprobe(path: Path, count=False, threads=0) -> dict:
     exe = shutil.which("ffprobe")
     if not exe:
         raise RuntimeError("ffprobe is required. Install FFmpeg; no system changes made automatically.")
     cmd = [exe,"-v","error","-select_streams","v:0"]
+    if threads: cmd += ["-threads", str(threads)]
     if count: cmd += ["-count_frames"]
     cmd += ["-show_streams","-of","json",str(path)]
-    result = subprocess.run(cmd, check=True, capture_output=True, text=True)
-    streams = json.loads(result.stdout).get("streams",[])
+    with active_process(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as proc:
+        stdout, stderr = proc.communicate()
+        if proc.returncode or (count and stderr.strip()):
+            raise RuntimeError(f"ffprobe failed for {path.name} (exit {proc.returncode})")
+    streams = json.loads(stdout).get("streams",[])
     if not streams: raise ValueError(f"No video stream: {path}")
     return streams[0]
 
@@ -56,10 +78,13 @@ def integer(value):
 def probe(path: Path, default_fps=24.0) -> Media:
     path = path.expanduser().resolve(strict=True)
     if path.is_dir():
-        frames = sorted(x for x in path.iterdir() if x.is_file() and not x.name.startswith(".") and x.suffix.lower() in IMAGE_EXT)
+        with os.scandir(path) as entries:
+            frames = sorted(x.name for x in entries if not x.name.startswith(".")
+                            and Path(x.name).suffix.lower() in IMAGE_EXT and x.is_file())
         if not frames: raise ValueError(f"No image sequence in {path}")
         # The underlying engines also reject mismatched dimensions; probe endpoints cheaply.
-        a,b = ffprobe(frames[0]),ffprobe(frames[-1])
+        a = ffprobe(path / frames[0])
+        b = a if len(frames) == 1 else ffprobe(path / frames[-1])
         if (a["width"],a["height"]) != (b["width"],b["height"]):
             raise ValueError(f"Sequence dimensions differ: {path}")
         return Media(path,int(a["width"]),int(a["height"]),len(frames),default_fps,"sequence")
@@ -150,35 +175,53 @@ def vm_stat_available(text):
 
 def memory_budget(root):
     try:
-        raw=subprocess.check_output([str(runtime_python(root)),"-c","import psutil,json; m=psutil.virtual_memory(); print(json.dumps([m.total,m.available]))"],text=True)
-        total, available = json.loads(raw)
+        py = runtime_python(root)
+        if py == Path(sys.executable):
+            import psutil
+            memory = psutil.virtual_memory()
+            total, available = memory.total, memory.available
+        else:
+            raw=subprocess.check_output([str(py),"-c","import psutil,json; m=psutil.virtual_memory(); print(json.dumps([m.total,m.available]))"],text=True)
+            total, available = json.loads(raw)
         if platform.system()=="Darwin":
             # Rosetta psutil may multiply actual 16 KiB host pages by 4 KiB.
             # Use the kernel-reported page size and conservative free + inactive.
-            try:
-                kernel=vm_stat_available(subprocess.check_output(["/usr/bin/vm_stat"],text=True))
-                if kernel is not None:available=min(total,kernel)
-            except (OSError,subprocess.SubprocessError):pass
+            kernel=vm_stat_available(subprocess.check_output(["/usr/bin/vm_stat"],text=True))
+            if kernel is None: return total/GIB, None
+            available=min(total,kernel)
         return total/GIB,available/GIB
     except Exception:
         return None,None
 
+def admission_error(plan, total, available):
+    if total is None or available is None:
+        return "Cannot verify available memory. Check the runtime and vm_stat before inference."
+    needed = plan.estimate_gib
+    if total < needed + 4 or available < needed + 1.5:
+        return (f"{plan.backend} requires {needed + 1.5:.2f} GiB available and "
+                f"{needed + 4:.2f} GiB total including reserve. "
+                f"Measured {available:.2f} GiB available of {total:.2f} GiB.")
+    return None
+
+
 def concurrency(plans, total, available, requested):
     # Reserve at least 1.5 GiB free and 4 GiB of total for system/other work.
-    if total is None or available is None: return 1
+    if total is None or available is None: return 0
     if available<2: raise RuntimeError("Less than 2 GiB available; free memory before inference.")
     largest=max(p.estimate_gib for p in plans)
-    limit=max(1, int(min(total-4,max(0,available-1.5))/largest))
+    limit=int(min(total-4,available-1.5)/largest)
+    if limit < 1: return 0
     # General backend and non-720p precision are uncalibrated.
     if any(p.backend!="mlx" or p.precision!="fp16" or p.media.profile!=(768,1280) or p.window!=4 for p in plans):
         limit=1
     return max(1,min(len(plans),limit,requested or len(plans),max(1,(os.cpu_count() or 2)//2)))
 
-def command(root, plan, dest, screen, despill, threads, outputs, hint, hint_video):
+def command(root, plan, dest, screen, despill, threads, outputs, hint, hint_video, fast_path=False):
     py=str(runtime_python(root)); media=plan.media; cwd=root/plan.backend
     if plan.backend=="mlx":
         h,w=media.profile
-        cmd=[py,"-m","corridorkey_mlx","--compile","--model-root",str(root_for(root,plan.precision)),"--precision",plan.precision,
+        entry = [str(SOURCE_ROOT/"fast_path.py"), "mlx"] if fast_path else ["-m","corridorkey_mlx"]
+        cmd=[py,*entry,"--compile","--model-root",str(root_for(root,plan.precision)),"--precision",plan.precision,
              "--height",str(h),"--width",str(w),"--input",str(media.path),"--output-dir",str(dest),
              "--hann-chunk",str(plan.window),"--hann-stride",str(plan.stride),"--screen",screen,
              "--despill-strength",str(despill),"--threads",str(threads),"--benchmark-json",str(dest/"benchmark.json"),
@@ -190,7 +233,8 @@ def command(root, plan, dest, screen, despill, threads, outputs, hint, hint_vide
         if hint_video: cmd+=["--hint-video",str(hint_video)]
         return cmd,cwd
     cwd=root/"mps"
-    cmd=[py,str(cwd/"infer.py"),"--device",plan.backend,"--input",str(media.path),"--output_dir",str(dest),
+    entry = [str(SOURCE_ROOT/"fast_path.py"), plan.backend] if fast_path else [str(cwd/"infer.py")]
+    cmd=[py,*entry,"--device",plan.backend,"--input",str(media.path),"--output_dir",str(dest),
          "--low_vram","--hann_chunk",str(plan.window),"--hann_stride",str(plan.stride),
          "--screen",screen,"--despill_strength",str(despill),"--frame_dir_fps",str(media.fps),
          "--temp_dir",str(dest/"scratch"),"--ffmpeg_threads",str(threads),"--outputs",*outputs,
@@ -200,37 +244,50 @@ def command(root, plan, dest, screen, despill, threads, outputs, hint, hint_vide
     if hint_video:cmd+=["--hint_video",str(hint_video)]
     return cmd,cwd
 
-def verify_outputs(root,plan,dest,outputs):
-    verified=[]
-    for kind in outputs:
-        if plan.backend=="mlx" and plan.output=="png":
-            files=sorted((dest/kind).glob("*.png"))
-            if len(files)!=plan.media.frames:
+def verify_outputs(root, plan, dest, outputs, threads=1):
+    # Amortize probe startup across short exports. Keep the full decoder pool
+    # for long or large movies and never multiply it by the number of outputs.
+    parallel = min(3, len(outputs), max(1, threads // 2))
+    if (plan.output == "exr" or plan.media.width * plan.media.height > 1920 * 1080
+            or (plan.output == "video" and plan.media.frames > 64)):
+        parallel = 1
+    decoder_threads = threads // parallel if parallel > 1 else 0
+
+    def verify(kind):
+        if plan.backend == "mlx" and plan.output == "png":
+            files = sorted((dest / kind).glob("*.png"))
+            if len(files) != plan.media.frames:
                 raise RuntimeError(f"{kind}: {len(files)} frames, expected {plan.media.frames}")
-            for f in (files[0],files[-1]):
-                s=ffprobe(f)
-                if (s["width"],s["height"])!=(plan.media.width,plan.media.height):
+            for f in dict.fromkeys((files[0], files[-1])):
+                s = ffprobe(f, threads=decoder_threads)
+                if (s["width"], s["height"]) != (plan.media.width, plan.media.height):
                     raise RuntimeError(f"{f.name}: native dimensions changed")
-                if kind=="cutout" and "rgba" not in s.get("pix_fmt",""):
-                    raise RuntimeError("Cutout does not carry alpha")
-            verified.append({"kind":kind,"frames":len(files),"path":str(dest/kind)})
-            continue
-        if plan.output=="exr":
-            # Upstream EXR file layout differs from MLX. Require exact sequence count for each output kind.
-            files=[x for x in dest.rglob("*.exr") if kind in str(x.relative_to(dest)).lower()]
-            if len(files)!=plan.media.frames:
+                if kind == "cutout" and not s.get("pix_fmt", "").startswith("rgba64"):
+                    raise RuntimeError("Cutout is missing 16-bit RGBA")
+            return {"kind": kind, "frames": len(files), "path": str(dest / kind)}
+        if plan.output == "exr":
+            files = [x for x in dest.rglob("*.exr") if kind in str(x.relative_to(dest)).lower()]
+            if len(files) != plan.media.frames:
                 raise RuntimeError(f"{kind}: {len(files)} EXRs, expected {plan.media.frames}")
-            verified.append({"kind":kind,"frames":len(files),"path":str(files[0].parent)})
-            continue
-        matches=[p for p in dest.glob("*.mov" if kind=="cutout" else "*.mp4") if kind in p.stem.lower()]
-        if len(matches)!=1: raise RuntimeError(f"Expected one {kind} video; found {matches}")
-        p=matches[0]; s=ffprobe(p,count=True); n=integer(s.get("nb_read_frames")) or integer(s.get("nb_frames"))
-        if n!=plan.media.frames or (s["width"],s["height"])!=(plan.media.width,plan.media.height):
+            return {"kind": kind, "frames": len(files), "path": str(files[0].parent)}
+        matches = [p for p in dest.glob("*.mov" if kind == "cutout" else "*.mp4") if kind in p.stem.lower()]
+        if len(matches) != 1:
+            raise RuntimeError(f"Expected one {kind} video; found {matches}")
+        p = matches[0]
+        s = ffprobe(p, count=True, threads=decoder_threads)
+        n = integer(s.get("nb_read_frames"))
+        if n != plan.media.frames or (s["width"], s["height"]) != (plan.media.width, plan.media.height):
             raise RuntimeError(f"{p.name}: output dimensions/frame count mismatch ({n})")
-        if kind=="cutout" and (s.get("codec_name")!="prores" or not s.get("pix_fmt","").startswith("yuva")):
+        if kind == "cutout" and (s.get("codec_name") != "prores" or not s.get("pix_fmt", "").startswith("yuva")):
             raise RuntimeError(f"{p.name}: ProRes alpha not verified")
-        verified.append({"kind":kind,"frames":n,"codec":s.get("codec_name"),"pixel_format":s.get("pix_fmt"),"path":str(p)})
-    return verified
+        return {"kind": kind, "frames": n, "codec": s.get("codec_name"),
+                "pixel_format": s.get("pix_fmt"), "path": str(p)}
+
+    if parallel <= 1:
+        return list(map(verify, outputs))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=parallel) as pool:
+        return list(pool.map(verify, outputs))
+
 
 def cancel(sig=None,frame=None):
     CANCELLED.set()
@@ -241,15 +298,21 @@ def cancel(sig=None,frame=None):
 
 def worker(root,plan,out_root,args,threads):
     if CANCELLED.is_set(): return False
+    # Other apps may have claimed the memory since queue planning.
+    error = admission_error(plan, *memory_budget(root))
+    if error:
+        emit(event="error", input=str(plan.media.path), error=error)
+        return False
     basename=plan.media.path.stem if plan.media.kind!="sequence" else plan.media.path.name
     dest=out_root/f"{basename}-{uuid.uuid4().hex[:10]}"
     dest.mkdir(parents=False)
     if plan.media.path.is_dir() and (dest.is_relative_to(plan.media.path) or plan.media.path.is_relative_to(dest)):
         raise RuntimeError("Input/output directories cannot overlap")
-    cmd,cwd=command(root,plan,dest,args.screen,args.despill,threads,args.outputs,args.hint,args.hint_video)
+    cmd,cwd=command(root,plan,dest,args.screen,args.despill,threads,args.outputs,args.hint,args.hint_video,args.fast_path)
     record={"status":"running","input":str(plan.media.path),"backend":plan.backend,"precision":plan.precision,
             "width":plan.media.width,"height":plan.media.height,"frames":plan.media.frames,"fps":plan.media.fps,
-            "temporal_window":plan.window,"stride":plan.stride,"audio":"not muxed; source unchanged","outputs":[]}
+            "temporal_window":plan.window,"stride":plan.stride,"audio":"not muxed; source unchanged",
+            "fast_path":args.fast_path,"threads":threads,"outputs":[]}
     atomic_json(dest/"job.json",record)
     started=time.monotonic()
     emit(event="start",input=str(plan.media.path),destination=str(dest),backend=plan.backend,frames=plan.media.frames)
@@ -265,23 +328,28 @@ def worker(root,plan,out_root,args,threads):
                 shutil.copy2(plan.media.path,source_dir/("000000"+plan.media.path.suffix.lower()))
                 cmd[cmd.index("--input")+1]=str(source_dir)
         with (dest/"run.log").open("w",encoding="utf-8") as log:
-            proc=subprocess.Popen(cmd,cwd=cwd,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
-                                  text=True,errors="replace",bufsize=1,start_new_session=True)
-            with _LOCK:_ACTIVE.add(proc)
-            try:
-                if CANCELLED.is_set():cancel()
+            invalid_cast = False
+            with active_process(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True, errors="replace", bufsize=1) as proc:
                 for line in proc.stdout:
-                    log.write(line);log.flush()
-                    emit(event="progress",destination=str(dest),line=re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", line).strip())
-                rc=proc.wait()
-            finally:
-                with _LOCK:_ACTIVE.discard(proc)
-        if rc!=0:raise RuntimeError(f"Backend exited {rc}; see run.log")
-        with (dest/"run.log").open() as log_check:
-            if any("invalid value encountered in cast" in line for line in log_check):
-                raise RuntimeError("Non-finite backend output warning; refusing to mark as verified")
-        if CANCELLED.is_set():raise RuntimeError("Cancelled")
-        record["outputs"]=verify_outputs(root,plan,dest,args.outputs)
+                    invalid_cast |= "invalid value encountered in cast" in line
+                    log.write(line)
+                    log.flush()
+                    emit(event="progress", destination=str(dest),
+                         line=re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", line).strip())
+                rc = proc.wait()
+        record["backend_seconds"] = time.monotonic() - started
+        if rc != 0:
+            raise RuntimeError(f"Backend exited {rc}; see run.log")
+        if invalid_cast:
+            raise RuntimeError("Non-finite backend output warning; refusing to mark as verified")
+        if CANCELLED.is_set():
+            raise RuntimeError("Cancelled")
+        verify_start = time.monotonic()
+        record["outputs"] = verify_outputs(root, plan, dest, args.outputs, threads)
+        record["verification_seconds"] = time.monotonic() - verify_start
+        if CANCELLED.is_set():
+            raise RuntimeError("Cancelled")
         record["status"]="complete"
         emit(event="complete",destination=str(dest),outputs=record["outputs"])
         return True
@@ -331,6 +399,7 @@ def main(argv=None):
     run.add_argument("--jobs",type=int,default=0,help="Maximum independent jobs (0=auto memory budget)")
     run.add_argument("--fps",type=float,default=24.)
     run.add_argument("--experimental",action="store_true")
+    run.add_argument("--fast-path",action="store_true",help="Opt into pinned SDR input and MLX 720p FP16 optimizations")
     run.add_argument("--dry-run",action="store_true")
     a=p.parse_args(argv); root=a.runtime.expanduser().resolve()
     if a.cmd=="doctor":return doctor(root)
@@ -339,27 +408,35 @@ def main(argv=None):
     if a.hint:a.hint=a.hint.resolve(strict=True)
     if a.hint_video:a.hint_video=a.hint_video.resolve(strict=True)
     try:
+        signal.signal(signal.SIGTERM,cancel);signal.signal(signal.SIGINT,cancel)
         with concurrent.futures.ThreadPoolExecutor(max_workers=min(4,len(a.inputs))) as pool:
             media=list(pool.map(lambda path:probe(path,a.fps), a.inputs))
         if len({m.path for m in media})!=len(media):raise ValueError("Duplicate input")
         plans=[choose(root,m,a.backend,a.precision,a.format,a.window,a.experimental) for m in media]
+        if a.fast_path:
+            from fast_path import CACHE_BYTES
+            plans = [dataclasses.replace(p, estimate_gib=p.estimate_gib + CACHE_BYTES/GIB)
+                     if p.backend != "mlx" and p.media.kind != "video" else p for p in plans]
         out=a.output_dir.expanduser().resolve()
         for m in media:
             if m.path.is_dir() and (out==m.path or out.is_relative_to(m.path)):
                 raise ValueError("Destination cannot be inside an input sequence")
         total,available=memory_budget(root)
-        workers=concurrency(plans,total,available,a.jobs)
-        threads=max(1,min(8,(os.cpu_count() or 2)//workers))
+        error = admission_error(max(plans, key=lambda p: p.estimate_gib), total, available)
+        workers=concurrency(plans,total,available,a.jobs) if not error else 0
+        threads=max(1,min(8,(os.cpu_count() or 2)//max(1,workers)))
         emit(event="plan",workers=workers,threads_per_worker=threads,available_gib=available,
+             admission_error=error,fast_path=a.fast_path,
              plans=[{"input":str(p.media.path),"backend":p.backend,"precision":p.precision,
                      "size":[p.media.width,p.media.height],"frames":p.media.frames,"window":p.window,
                      "estimated_gib":p.estimate_gib} for p in plans])
         if a.dry_run:return 0
+        if error:raise RuntimeError(error)
+        if CANCELLED.is_set():raise RuntimeError("Cancelled")
         out.mkdir(parents=True,exist_ok=True)
-        signal.signal(signal.SIGTERM,cancel);signal.signal(signal.SIGINT,cancel)
         with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
             ok=list(pool.map(lambda p:worker(root,p,out,a,threads),plans))
-        return 0 if all(ok) else 1
+        return 0 if all(ok) and not CANCELLED.is_set() else 1
     except Exception as exc:
         emit(event="error",error=str(exc));return 1
 

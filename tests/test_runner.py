@@ -37,7 +37,9 @@ class SchedulerTests(unittest.TestCase):
         self.add_mps()
         with self.assertRaisesRegex(ValueError,"Intel"):self.choose(arch="x86_64")
     def test_16GB_single_worker_limited_by_available(self):
-        p=self.choose();self.assertEqual(c.concurrency([p,p],16,5.3,0),1)
+        p=self.choose()
+        self.assertEqual(c.concurrency([p,p],16,5.3,0),0)
+        self.assertEqual(c.concurrency([p,p],16,6.9,0),1)
     def test_larger_memory_respects_requested_and_estimate(self):
         p=self.choose()
         with patch("ckmac.os.cpu_count",return_value=8):
