@@ -422,21 +422,28 @@ def main(argv=None):
             if m.path.is_dir() and (out==m.path or out.is_relative_to(m.path)):
                 raise ValueError("Destination cannot be inside an input sequence")
         total,available=memory_budget(root)
-        error = admission_error(max(plans, key=lambda p: p.estimate_gib), total, available)
-        workers=concurrency(plans,total,available,a.jobs) if not error else 0
+        admissions=[(p,admission_error(p,total,available)) for p in plans]
+        eligible=[p for p,error in admissions if error is None]
+        deferred=[(p,error) for p,error in admissions if error is not None]
+        # A nonfitting clip cannot block independently admissible work; no reserve is relaxed.
+        error=deferred[0][1] if not eligible else None
+        workers=concurrency(eligible,total,available,a.jobs) if eligible else 0
         threads=max(1,min(8,(os.cpu_count() or 2)//max(1,workers)))
         emit(event="plan",workers=workers,threads_per_worker=threads,available_gib=available,
-             admission_error=error,fast_path=a.fast_path,
+             admission_error=error,fast_path=a.fast_path,deferred_count=len(deferred),
              plans=[{"input":str(p.media.path),"backend":p.backend,"precision":p.precision,
                      "size":[p.media.width,p.media.height],"frames":p.media.frames,"window":p.window,
-                     "estimated_gib":p.estimate_gib} for p in plans])
+                     "estimated_gib":p.estimate_gib,"admission_error":reason} for p,reason in admissions])
         if a.dry_run:return 0
+        for p,reason in deferred:
+            emit(event="deferred",input=str(p.media.path),error=reason)
         if error:raise RuntimeError(error)
         if CANCELLED.is_set():raise RuntimeError("Cancelled")
         out.mkdir(parents=True,exist_ok=True)
         with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-            ok=list(pool.map(lambda p:worker(root,p,out,a,threads),plans))
-        return 0 if all(ok) and not CANCELLED.is_set() else 1
+            ok=list(pool.map(lambda p:worker(root,p,out,a,threads),eligible))
+        emit(event="summary",verified=sum(ok),deferred=len(deferred),failed=len(ok)-sum(ok),cancelled=CANCELLED.is_set())
+        return 0 if all(ok) and not deferred and not CANCELLED.is_set() else 1
     except Exception as exc:
         emit(event="error",error=str(exc));return 1
 

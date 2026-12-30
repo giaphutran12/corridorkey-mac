@@ -69,3 +69,24 @@ Set `CK_RUNTIME` to the same runtime to include the optional live-reader unit te
 1. Full dry runs on this 16 GiB machine saw roughly 3–4 GiB free plus inactive. With the 1.5 GiB free reserve and 4 GiB total reserve, one 720p T4 FP16 MLX job requires 6.90 GiB available and 9.40 GiB total. Two require 12.30 and 14.80 GiB. Staged CPU/MPS needs 9.50 available and 12 total, plus 24 MiB for opt-in sequence/still input. Estimates outside the calibrated profile remain uncertain. Do not force a run.
 2. On admitted hardware compare baseline and candidate from identical immutable inputs, fresh destinations and the same screen, hints, precision, T4/2, thread count, despill and format. Record cold and alternating warm whole-job timings, total pressure and peak footprint. Require full ordered frame, dimensions, FPS, alpha-codec and decoded color agreement, plus unchanged alpha MAE, IoU, soft-edge MAE and temporal residual with [validate_alpha.py](../validate_alpha.py). Test long, odd-tail and short clips, real licensed hair/motion footage and actual 1080p/4K and HDR/EXR before widening coverage.
 3. Repeat native Intel and older OS installation and cancellation during real inference and verification. The historical VM results apply to the beta only. Rebuild and check the universal app, installer, GUI and NLE import before a release. No release, CI run, signed app or deployment resulted from this experiment.
+
+## Candidate qualification follow-up (December 30, 2026)
+
+The signed universal candidate bundle built and installed on both standard native Intel VM versions, and the checksum of the exact stable ZIP was verified. Neither full CPU comparison was admitted. This is a **memory eligibility failure, not an inference or pixel-parity failure**. Both contenders were held before backend launch.
+
+| Native Intel VM | Initial available GiB | Bounded retry, min–max available GiB (12 reads) | Required available GiB |
+|---|---:|---:|---:|
+| macOS 15 | 9.227 | 8.945–9.321 | 9.523 |
+| macOS 26 | 9.067 | 8.647–8.895 | 9.523 |
+
+Initial [run 52760693944](https://github.com/giaphutran12/corridorkey-mac/actions/runs/52760693944), exact head `05724c875ee40e26bf38f30db28e8dc64c4a8673`; second [run 52763902794](https://github.com/giaphutran12/corridorkey-mac/actions/runs/52763902794), exact head `04533e814e9746090397f3c2b3752d92b59aba5a`; that retry let the VM settle for 5.5 minutes without lowering the reserve. Both unit CI runs ([initial](https://github.com/giaphutran12/corridorkey-mac/actions/runs/52760693813), [retry](https://github.com/giaphutran12/corridorkey-mac/actions/runs/52763902648)) passed with optional model-dependent tests skipped. The M5 host still had approximately 3.46 GiB of conservative available memory; the full MLX comparison requires 6.9 GiB. No further heavy run was forced.
+
+### Default versus opt-in compatibility
+
+| Path | Established behavior | Not established |
+|---|---|---|
+| Stable v0.1.2 default | Previously verified M5 and Intel VM exports; scheduler allows one worker above 2 GiB available | Safe full inference on 8 GiB Macs |
+| Candidate default | Admission requires 9.4 GiB total / 6.9 GiB free for calibrated 720p MLX; general CPU/MPS requires 12 / 9.5 GiB | End-to-end parity, broad hardware coverage; a new hardware eligibility floor is not a measured performance win |
+| Candidate CLI `--fast-path` | Exact tested component output hashes and paired timings above; CPU/MPS sequence estimate adds 24 MiB | Full model, application export speed, actual GUI use, low-memory device parity |
+
+The default admission policy rejects 8 GiB devices even before inference; do not portray this as proof of hardware failure or replace the stable download without reviewing the compatibility impact. An eligible MLX clip now executes independently of a nonfitting CPU/MPS clip in the same queue; the other clip reports the measured per-clip deferral reason, the queue returns nonzero for partial completion, and the desktop distinguishes zero-worker rejection and partial completion from success. The guard at worker dispatch is unchanged. The updated local test suite passed all 38 tests with pinned runtime packages (including the explicit 8 GiB and mixed-queue cases); Swift frontend parsing passed. Actual GUI interaction is unverified. This follow-up does not rerun the memory-refused full Intel comparison; a `[unit-only]` commit explicitly skips that comparison while retaining ordinary unit CI. A future qualifying run must use the exact candidate and adequate memory headroom. The public downloadable v0.1.2 remains unchanged.

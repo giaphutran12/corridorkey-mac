@@ -37,6 +37,7 @@ final class Keyer: ObservableObject {
     private var task: Process?
     private var pipe: Pipe?
     private var remainder = Data()
+    private var lastRunResult: String?
 
     func add(_ urls:[URL]) {
         guard !running else { return }
@@ -91,7 +92,7 @@ final class Keyer: ObservableObject {
         task.environment=env
         task.standardOutput=pipe; task.standardError=pipe
         self.task=task;self.pipe=pipe
-        remainder=Data(); running=true; status="Preparing clips…";log="";preview=nil;lastFolder=nil
+        remainder=Data(); lastRunResult=nil; running=true; status="Preparing clips…";log="";preview=nil;lastFolder=nil
         pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data=handle.availableData
             if data.isEmpty { handle.readabilityHandler=nil;return }
@@ -101,7 +102,7 @@ final class Keyer: ObservableObject {
             DispatchQueue.main.async {
                 guard let self=self else { return }
                 self.running=false
-                self.status = process.terminationStatus == 0 ? "All clips verified" : "Stopped or failed (see log)"
+                self.status = process.terminationStatus == 0 ? "All clips verified" : (self.lastRunResult ?? "Stopped or failed (see log)")
                 self.task=nil
                 self.pipe=nil
             }
@@ -144,7 +145,27 @@ final class Keyer: ObservableObject {
             if let parsed=try? JSONSerialization.jsonObject(with:Data(line.utf8)) as? [String:Any] {
                 if let event=parsed["event"] as? String {
                     switch event {
-                    case "plan": status="Processing with \(parsed["workers"] ?? 1) worker(s)"
+                    case "plan":
+                        let workers=parsed["workers"] as? Int ?? 0
+                        if workers == 0 {
+                            status=parsed["admission_error"] as? String ?? "No clips admitted"
+                            lastRunResult=status
+                        } else {
+                            status="Processing with \(workers) worker(s)"
+                        }
+                    case "deferred":
+                        let reason=parsed["error"] as? String ?? "Insufficient memory"
+                        let input=parsed["input"] as? String ?? "Clip"
+                        log += "Deferred \(URL(fileURLWithPath:input).lastPathComponent): \(reason)\n"
+                    case "summary":
+                        let verified=parsed["verified"] as? Int ?? 0
+                        let deferred=parsed["deferred"] as? Int ?? 0
+                        let failed=parsed["failed"] as? Int ?? 0
+                        let cancelled=parsed["cancelled"] as? Bool ?? false
+                        if deferred > 0 || failed > 0 || cancelled {
+                            let message="\(verified) verified, \(deferred) deferred, \(failed) unsuccessful" + (cancelled ? " (stopped)" : " (see log)")
+                            lastRunResult=message;status=message
+                        }
                     case "progress":
                         if let s=parsed["line"] as? String, !s.isEmpty { log += s+"\n" }
                     case "complete":
@@ -155,7 +176,7 @@ final class Keyer: ObservableObject {
                         log += "Verified output: "+(parsed["destination"] as? String ?? "")+"\n"
                     case "error","failed","cancelled":
                         let message=parsed["error"] as? String ?? event
-                        log += message+"\n";status=message
+                        log += message+"\n";status=message;lastRunResult=message
                     default: log += line+"\n"
                     }
                 }

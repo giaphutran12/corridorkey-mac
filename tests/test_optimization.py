@@ -48,6 +48,43 @@ class OptimizationTests(unittest.TestCase):
             self.assertEqual(plan["workers"], 0)
             self.assertIn("6.90", plan["admission_error"])
 
+    def test_low_memory_default_and_opt_in_rejected(self):
+        for fast in (False, True):
+            for backend, estimate in (("mlx", 5.4), ("mps", 8.0), ("cpu", 8.0)):
+                plan=dataclasses.replace(self.plan,backend=backend,estimate_gib=estimate)
+                output=self.root / "out"
+                args=["run","clip","--output-dir",str(output)] + (["--fast-path"] if fast else [])
+                with (patch("ckmac.probe", return_value=self.media),
+                      patch("ckmac.choose", return_value=plan),
+                      patch("ckmac.memory_budget", return_value=(8,7)),
+                      patch("signal.signal"), patch("ckmac.worker") as worker,
+                      contextlib.redirect_stdout(io.StringIO()) as log):
+                    self.assertEqual(c.main(args),1)
+                    worker.assert_not_called()
+                    self.assertFalse(output.exists())
+                    self.assertEqual(json.loads(log.getvalue().splitlines()[0])["workers"],0)
+
+    def test_mixed_queue_finishes_eligible_clip_and_reports_partial(self):
+        second=dataclasses.replace(self.media,path=self.root / "larger.mov",width=1920,height=1080)
+        larger=dataclasses.replace(self.plan,media=second,backend="mps",estimate_gib=8.0)
+        args=["run","first","second","--output-dir",str(self.root / "out")]
+        for fast in (False,True):
+            with (patch("ckmac.probe",side_effect=lambda path,_fps: self.media if str(path)=="first" else second),
+                  patch("ckmac.choose",side_effect=lambda _root,m,*_args: self.plan if m==self.media else larger),
+                  patch("ckmac.memory_budget",return_value=(16,8)), patch("signal.signal"),
+                  patch("ckmac.worker",return_value=True) as worker,
+                  contextlib.redirect_stdout(io.StringIO()) as log):
+                self.assertEqual(c.main(args + (["--fast-path"] if fast else [])),1)
+                worker.assert_called_once()
+                self.assertEqual(worker.call_args.args[1],self.plan)
+                events=[json.loads(line) for line in log.getvalue().splitlines()]
+                self.assertEqual(events[0]["workers"],1)
+                self.assertEqual(events[0]["deferred_count"],1)
+                self.assertIsNone(events[0]["plans"][0]["admission_error"])
+                self.assertIn("9.50",events[0]["plans"][1]["admission_error"])
+                self.assertEqual(events[1]["event"],"deferred")
+                self.assertEqual(events[-1],dict(event="summary",verified=1,deferred=1,failed=0,cancelled=False))
+
     def test_recheck_queued_worker(self):
         with patch("ckmac.memory_budget", return_value=(16, 5)), patch("ckmac.emit") as event:
             self.assertFalse(c.worker(self.root, self.plan, self.root, None, 1))
