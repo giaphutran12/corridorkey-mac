@@ -4,14 +4,14 @@ Free, independent Mac desktop keying and AI-agent CLI for the public **CorridorK
 
 **Download the beta app** from [GitHub Releases](https://github.com/giaphutran12/corridorkey-mac/releases). Unzip it, open the app and click **Install free runtime**. It fetches pinned public runtime/model assets into Application Support or a directory you choose; allow at least 15 GiB of free disk and an internet connection at setup. No account, paid inference, or system-wide installation is required. Runtime processing is local/offline. Add a clip or sequence, choose Green/Blue and output folder, then Start keying. Outputs are a matte, checker preview, and transparent ProRes 4444 MOV (or matching-profile 16-bit PNG / MPS EXR). Original media is untouched; output has no audio.
 
-The beta app is **ad-hoc signed, not Apple-notarized**. Mac security policies may prevent launching a download; build the reviewed source locally with Xcode if you cannot run the beta. Do not disable macOS security. Physical Intel support and older macOS versions are still being validated. Extracted beta ZIP installation and real inference from its fresh runtime were verified on the M5.
+The beta app is **ad-hoc signed, not Apple-notarized**. Mac security policies may prevent launching a download; build the reviewed source locally with Xcode if you cannot run the beta. Do not disable macOS security. Extracted beta ZIP installation and real inference passed on M5 and on native Intel GitHub-hosted macOS 15.8.3 and 26.7.3 VMs. Physical Intel machines and additional older macOS versions remain unverified.
 
 ## What this actually is
 
 - The [existing MLX port](https://github.com/peterteravskis/corridorkey-v2-mlx) runs the model's neural stages natively on Apple Silicon for installed shape profiles, not a new network.
 - The [community MPS port PR #10](https://github.com/nikopueringer/CorridorKey2.0/pull/10) provides native resolution coverage. Our local patch reproduces and fixes blocking-copy corruption, rejects non-finite model output, adds screen-specific blue despill and explicit CPU mode. We retain upstream source and model attribution.
 - Our app and Python runner select known compatible profiles, keep each clip's recurrent state intact, manage an independent-job queue within available memory and emit machine-readable status, manifests and actual alpha-codec/frame checks.
-- Intel uses conda-forge x86_64 PyTorch, not obsolete PyPI wheels. An actual x86_64 CPU test ran through Rosetta on the M5; it is not proof on physical Intel devices. Older Macs with incompatible OS, dependencies or RAM are not guaranteed.
+- Intel uses conda-forge x86_64 PyTorch, not obsolete PyPI wheels. The downloaded v0.1.2 beta passed native x86_64 CPU inference in two hosted Intel VMs, as well as an earlier Rosetta test on M5. CPU inference is experimental and slow: the one-frame 320×240 VM test took 44–76 seconds excluding model load. This is not a physical Intel performance claim. Older Macs with incompatible OS, dependencies or RAM are not guaranteed.
 
 ## Command line / AI agents
 
