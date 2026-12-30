@@ -1,0 +1,44 @@
+{
+  "status": "complete",
+  "precision": "fp16",
+  "kernel_mode": "enabled",
+  "input": "input",
+  "frames": 8,
+  "native_hw": [
+    720,
+    1280
+  ],
+  "profile_hw": [
+    768,
+    1280
+  ],
+  "outputs": [
+    "alpha",
+    "checker",
+    "cutout"
+  ],
+  "png": true,
+  "compile": true,
+  "hann_chunk": 4,
+  "hann_stride": 2,
+  "model_load_seconds": 1.1696576670510694,
+  "warmups": [],
+  "runs": [
+    {
+      "seconds": 20.161674416973256,
+      "stage_seconds": {
+        "rvm": 4.565022377064452,
+        "foundations": 2.4471897078910843,
+        "stage1": 6.255639124894515,
+        "stage2": 3.92821000108961,
+        "render": 1.91841200098861,
+        "write": 0.6099896267987788
+      },
+      "peak_physical_bytes": 4550463064
+    }
+  ],
+  "memory_method": "proc_pid_rusage physical footprint, 20 ms sampling during each workflow",
+  "timing_scope": "decode through completed output writes and scratch cleanup; excludes initial model load",
+  "median_seconds": 20.161674416973256,
+  "peak_physical_bytes": 4550463064
+}
