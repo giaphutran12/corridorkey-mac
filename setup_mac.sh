@@ -19,6 +19,10 @@ export UV_CACHE_DIR="$ROOT/uv-cache"
 export HF_HOME="$ROOT/hf-cache"
 export HF_HUB_DISABLE_IMPLICIT_TOKEN=1
 export PIP_CACHE_DIR="$ROOT/pip-cache"
+if [ ! -x "$ROOT/.venv/bin/python" ]; then
+  free_kb=$(/bin/df -Pk "$ROOT" | /usr/bin/awk 'NR==2 {print $4}')
+  if [ "$free_kb" -lt 15728640 ]; then echo "A fresh runtime needs about 15 GiB of free disk for assets and caches." >&2; exit 1; fi
+fi
 MAMBA="$ROOT/micromamba"
 if [ ! -x "$MAMBA" ]; then
   tmp="$(mktemp "$ROOT/.micromamba.XXXXXX")"
@@ -33,6 +37,6 @@ BOOT="$ROOT/.bootstrap"
 if [ ! -x "$BOOT/bin/python3.12" ] || [ ! -x "$BOOT/bin/ffmpeg" ] || [ ! -x "$BOOT/bin/git" ]; then
   "$MAMBA" --no-rc create -y --platform "$SUB" -p "$BOOT" -c conda-forge --strict-channel-priority python=3.12 pip git ffmpeg
 fi
-export PATH="$BOOT/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+export PATH="$BOOT/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 "$BOOT/bin/python3.12" "$SCRIPT_DIR/setup_runtime.py" --runtime "$ROOT" --backend "$BACKEND"
 echo "Runtime installed. Ready to key clips locally."

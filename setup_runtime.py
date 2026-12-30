@@ -65,6 +65,9 @@ def environment(root,arch,env,intel=False):
         elif shutil.which("python3.12"):run(["python3.12","-m","venv",prefix],env)
         else:raise RuntimeError("Install Python 3.12 or uv first; no system install attempted.")
     if uv: return py,[uv,"pip","install","--python",py]
+    # A previous beta could have made a uv venv without pip. Repair it locally.
+    if subprocess.run([str(py),"-m","pip","--version"],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode!=0:
+        run([py,"-m","ensurepip","--upgrade"],env)
     return py,["-m","pip","install"]
 
 def install(py,installer,packages,env):
@@ -81,6 +84,10 @@ def download_mlx(root,py,precision,size,env):
     checks={}
     for line in (target/"SHA256SUMS").read_text().splitlines():
         h,n=line.split(maxsplit=1);checks[n.strip()]=h
+    required=[target/families[0]/"stats.json"]
+    required += [target/families[0]/component/name for component in ("rvm","foundations","stage1","stage2") for name in ("graph.json","weights.safetensors")]
+    required += [target/families[1]/"stage1"/name for name in ("graph.json","weights.safetensors")]
+    if not all(f.is_file() for f in required):raise RuntimeError("Required profile data is missing")
     for family in families:
         for f in (target/family).rglob("*"):
             if f.is_file():

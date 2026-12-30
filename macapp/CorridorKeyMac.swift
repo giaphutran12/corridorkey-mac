@@ -108,7 +108,14 @@ final class Keyer: ObservableObject {
         }
         do { try task.run() } catch { running=false;status=error.localizedDescription }
     }
-    var hasRuntime: Bool { FileManager.default.isExecutableFile(atPath: runtime.appendingPathComponent(".venv/bin/python").path) }
+    var hasRuntime: Bool {
+        let fm=FileManager.default
+        guard fm.isExecutableFile(atPath: runtime.appendingPathComponent(".venv/bin/python").path) else{return false}
+        let general=["mps/infer.py","mps/weights/corridorkey_v2.safetensors","mps/weights/foundation_stats.safetensors","mps/vfms/moge/model.pt","mps/vfms/rvm/pretrain_rvm_small16_256_204031069.npz","mps/vfms/cradio/C-RADIOv4-SO400M/model.safetensors"]
+        if general.allSatisfy({fm.fileExists(atPath:runtime.appendingPathComponent($0).path)}) {return true}
+        let mlxRoot=runtime.appendingPathComponent("models-fp16/fp16/768x1280-t1")
+        return fm.fileExists(atPath:runtime.appendingPathComponent("mlx/corridorkey_mlx/cli.py").path) && ["rvm","foundations","stage1","stage2"].allSatisfy {fm.fileExists(atPath:mlxRoot.appendingPathComponent($0+"/weights.safetensors").path) && fm.fileExists(atPath:mlxRoot.appendingPathComponent($0+"/graph.json").path)}
+    }
     func installRuntime() {
         guard !running, let script=Bundle.main.url(forResource:"setup_mac",withExtension:"sh") else {return}
         let task=Process();let pipe=Pipe()
@@ -218,8 +225,8 @@ struct ContentView: View {
                     Text(keyer.runtime.path).font(.caption).lineLimit(2)
                     if !keyer.hasRuntime {
                         Text("First use downloads the public model/runtime and FFmpeg into this folder (several GB). No paid software or global installation.").font(.caption).foregroundColor(.secondary)
-                        Button("Install free runtime",action:keyer.installRuntime).disabled(keyer.running)
                     }
+                    Button(keyer.hasRuntime ? "Install or repair runtime" : "Install free runtime",action:keyer.installRuntime).disabled(keyer.running)
                 }.frame(minWidth:290,idealWidth:300,maxWidth:340)
                     .onDrop(of:[UTType.fileURL.identifier],isTargeted:$dropActive) { providers in
                         for item in providers {

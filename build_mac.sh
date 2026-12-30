@@ -26,8 +26,8 @@ cat > "$stage/app/Contents/Info.plist" <<'EOF'
 <key>CFBundleIdentifier</key><string>local.corridorkey.mac.workflow</string>
 <key>CFBundleExecutable</key><string>CorridorKeyMac</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.1.0</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>0.1.1</string>
+<key>CFBundleVersion</key><string>2</string>
 <key>LSMinimumSystemVersion</key><string>12.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSHumanReadableCopyright</key><string>Independent local workflow; CorridorKey model by Corridor Digital, Zachary Harris and Niko Pueringer.</string>

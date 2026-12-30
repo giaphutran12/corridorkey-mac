@@ -4,7 +4,7 @@ Free, independent Mac desktop keying and AI-agent CLI for the public **CorridorK
 
 **Download the beta app** from [GitHub Releases](https://github.com/giaphutran12/corridorkey-mac/releases). Unzip it, open the app and click **Install free runtime**. It fetches pinned public runtime/model assets into Application Support or a directory you choose; allow several GB of disk and an internet connection at setup. No account, paid inference, or system-wide installation is required. Runtime processing is local/offline. Add a clip or sequence, choose Green/Blue and output folder, then Start keying. Outputs are a matte, checker preview, and transparent ProRes 4444 MOV (or matching-profile 16-bit PNG / MPS EXR). Original media is untouched; output has no audio.
 
-The beta app is **ad-hoc signed, not Apple-notarized**. Mac security policies may prevent launching a download; build the reviewed source locally with Xcode if you cannot run the beta. Do not disable macOS security. Actual physical Intel support and clean-machine first-run setup are still being validated.
+The beta app is **ad-hoc signed, not Apple-notarized**. Mac security policies may prevent launching a download; build the reviewed source locally with Xcode if you cannot run the beta. Do not disable macOS security. Physical Intel support and older macOS versions are still being validated. Extracted beta ZIP installation and real inference from its fresh runtime were verified on the M5.
 
 ## What this actually is
 
